@@ -23,9 +23,11 @@ else:
 
 def _ensure_vercel_db(path):
     """On Vercel's read-only FS, copy the bundled SQLite DB into writable /tmp on cold start."""
-    if IS_VERCEL and path == DB_PATH and not os.path.exists(path) and os.path.isfile(BUNDLED_DB_PATH):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        shutil.copy2(BUNDLED_DB_PATH, path)
+    if IS_VERCEL and path == DB_PATH and not os.path.exists(path):
+        source_db = BUNDLED_DB_PATH if os.path.isfile(BUNDLED_DB_PATH) else os.path.join(BASE_DIR, "balaji.db")
+        if os.path.isfile(source_db):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            shutil.copy2(source_db, path)
 
 
 def get_db(db_path=None):

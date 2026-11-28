@@ -24,7 +24,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
-from db import BUNDLED_DATA_DIR, BUNDLED_UPLOAD_DIR, DATA_DIR, DB_PATH, IS_VERCEL, UPLOAD_DIR, get_db, init_db
+from db import BASE_DIR, BUNDLED_DATA_DIR, BUNDLED_UPLOAD_DIR, DATA_DIR, DB_PATH, IS_VERCEL, UPLOAD_DIR, get_db, init_db
 
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
 STOCK_STATUSES = ["In Stock", "Limited Stock", "Available on Order", "Out of Stock"]
@@ -166,7 +166,12 @@ class VercelPathMiddleware:
 
 
 def create_app(test_config=None):
-    app = Flask(__name__)
+    templates_dir = os.path.join(BASE_DIR, "templates")
+    use_flat_templates = not os.path.isdir(templates_dir)
+    app = Flask(
+        __name__,
+        template_folder=BASE_DIR if use_flat_templates else templates_dir,
+    )
     app.wsgi_app = VercelPathMiddleware(ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1))
     db_path = (test_config or {}).get("DB_PATH", DB_PATH)
     app.config.update(
@@ -262,15 +267,29 @@ def create_app(test_config=None):
 
     # -------------------- PUBLIC CATALOG ROUTES (NO LOGIN REQUIRED) --------------------
 
+    def render_tpl(template_name, **context):
+        """Render template from templates/ or flat root fallback."""
+        if use_flat_templates:
+            template_name = os.path.basename(template_name)
+        return render_template(template_name, **context)
+
+    @app.route("/static/<path:filename>")
+    def static_fallback(filename):
+        static_dir = os.path.join(BASE_DIR, "static")
+        if os.path.isfile(os.path.join(static_dir, filename)):
+            return send_from_directory(static_dir, filename)
+        flat_name = os.path.basename(filename)
+        if os.path.isfile(os.path.join(BASE_DIR, flat_name)):
+            return send_from_directory(BASE_DIR, flat_name)
+        abort(404)
+
     @app.route("/uploads/<path:filename>")
     def uploaded_file(filename):
         safe_name = os.path.basename(filename)
-        primary_path = os.path.join(app.config["UPLOAD_DIR"], safe_name)
-        if os.path.isfile(primary_path):
-            return send_from_directory(app.config["UPLOAD_DIR"], safe_name)
-        bundled_path = os.path.join(BUNDLED_UPLOAD_DIR, safe_name)
-        if os.path.isfile(bundled_path):
-            return send_from_directory(BUNDLED_UPLOAD_DIR, safe_name)
+        for directory in (app.config["UPLOAD_DIR"], BUNDLED_UPLOAD_DIR, BASE_DIR):
+            candidate = os.path.join(directory, safe_name)
+            if os.path.isfile(candidate):
+                return send_from_directory(directory, safe_name)
         abort(404)
 
     @app.route("/")
@@ -296,7 +315,7 @@ def create_app(test_config=None):
                 "SELECT DISTINCT category FROM products WHERE is_active = 1 AND category != '' ORDER BY category"
             ).fetchall()
         ]
-        return render_template(
+        return render_tpl(
             "index.html",
             products=products,
             categories=categories,
@@ -320,7 +339,7 @@ def create_app(test_config=None):
             """,
             (product["category"], product_id),
         ).fetchall()
-        return render_template("product_detail.html", product=product, related=related)
+        return render_tpl("product_detail.html", product=product, related=related)
 
     # -------------------- ADMIN AUTH ROUTES --------------------
 
@@ -351,7 +370,7 @@ def create_app(test_config=None):
 
             flash("Invalid username or password.", "danger")
 
-        return render_template("admin/login.html", next_url=next_url)
+        return render_tpl("admin/login.html", next_url=next_url)
 
     @app.route("/admin/logout", methods=["POST"])
     @admin_required
@@ -387,7 +406,7 @@ def create_app(test_config=None):
             FROM products
             """
         ).fetchone()
-        return render_template(
+        return render_tpl(
             "admin/dashboard.html",
             products=products,
             stats=stats,
@@ -471,7 +490,7 @@ def create_app(test_config=None):
             if errors:
                 for err in errors:
                     flash(err, "danger")
-                return render_template(
+                return render_tpl(
                     "admin/product_form.html",
                     mode="new",
                     product=data,
@@ -505,7 +524,7 @@ def create_app(test_config=None):
             flash(f"Product '{data['name']}' added successfully.", "success")
             return redirect(url_for("admin_dashboard"))
 
-        return render_template(
+        return render_tpl(
             "admin/product_form.html",
             mode="new",
             product={"is_active": 1, "stock_status": "In Stock"},
@@ -545,7 +564,7 @@ def create_app(test_config=None):
                     flash(err, "danger")
                 data["id"] = product_id
                 data["image_filename"] = old_image
-                return render_template(
+                return render_tpl(
                     "admin/product_form.html",
                     mode="edit",
                     product=data,
@@ -584,7 +603,7 @@ def create_app(test_config=None):
             flash(f"Product '{data['name']}' updated successfully.", "success")
             return redirect(url_for("admin_dashboard"))
 
-        return render_template(
+        return render_tpl(
             "admin/product_form.html",
             mode="edit",
             product=product,
@@ -707,7 +726,7 @@ def create_app(test_config=None):
             flash("Website & WhatsApp settings saved.", "success")
             return redirect(url_for("admin_settings"))
 
-        return render_template("admin/settings.html")
+        return render_tpl("admin/settings.html")
 
     return app
 

@@ -4,7 +4,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta
 from functools import wraps
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode
 
 from flask import (
     Flask,
@@ -137,9 +137,36 @@ def remove_image_if_unused(conn, filename, upload_dir):
                 pass
 
 
+class VercelPathMiddleware:
+    """Restore original PATH_INFO when Vercel rewrites requests to /api/index(.py)."""
+
+    def __init__(self, wsgi_app):
+        self.wsgi_app = wsgi_app
+
+    def __call__(self, environ, start_response):
+        raw_qs = environ.get("QUERY_STRING", "")
+        if "__vpath=" in raw_qs:
+            pairs = parse_qsl(raw_qs, keep_blank_values=True)
+            vpath = None
+            kept = []
+            for key, val in pairs:
+                if key == "__vpath" and vpath is None:
+                    vpath = val
+                else:
+                    kept.append((key, val))
+            environ["QUERY_STRING"] = urlencode(kept)
+            if vpath:
+                environ["PATH_INFO"] = vpath if vpath.startswith("/") else f"/{vpath}"
+
+        path_info = environ.get("PATH_INFO", "")
+        if path_info in ("", "/api/index", "/api/index.py"):
+            environ["PATH_INFO"] = "/"
+        return self.wsgi_app(environ, start_response)
+
+
 def create_app(test_config=None):
     app = Flask(__name__)
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    app.wsgi_app = VercelPathMiddleware(ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1))
     db_path = (test_config or {}).get("DB_PATH", DB_PATH)
     app.config.update(
         SECRET_KEY=_load_or_create_secret_key(db_path),

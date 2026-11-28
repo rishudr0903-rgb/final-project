@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}{{ product.name }} — {{ settings.company_name }}{% endblock %}
+
+{% block content %}
+<section class="container detail-page">
+    <div class="breadcrumb">
+        <a href="{{ url_for('index') }}">Catalog</a> /
+        <a href="{{ url_for('index', category=product.category) }}">{{ product.category }}</a> /
+        <span>{{ product.name }}</span>
+    </div>
+
+    <div class="detail-grid">
+        <div class="detail-image-card">
+            {% if product.image_filename %}
+            <img src="{{ url_for('uploaded_file', filename=product.image_filename) }}" alt="{{ product.name }}">
+            {% else %}
+            <div class="thumb-placeholder thumb-placeholder-lg">No Image Available</div>
+            {% endif %}
+        </div>
+
+        <div class="detail-info-card">
+            <div class="product-meta">
+                <span class="cat-tag">{{ product.category }}</span>
+                <span class="stock-pill stock-{{ product.stock_status|lower|replace(' ', '-') }}">{{ product.stock_status }}</span>
+            </div>
+
+            <h1>{{ product.name }}</h1>
+
+            <div class="detail-specs">
+                {% if product.sku %}<div><span>Item Code / SKU</span><strong>{{ product.sku }}</strong></div>{% endif %}
+                <div><span>Unit / Pack</span><strong>{{ product.unit }}</strong></div>
+                <div><span>Availability</span><strong>{{ product.stock_status }}</strong></div>
+            </div>
+
+            {% if settings.show_prices_public %}
+            {% set pct = calc_discount_percent(product.mrp_price, product.discount_price) %}
+            <div class="price-box price-box-lg">
+                <span class="price-discount">&#8377;{{ "%.2f"|format(product.discount_price) }}</span>
+                {% if product.mrp_price > product.discount_price %}
+                <span class="price-mrp">MRP &#8377;{{ "%.2f"|format(product.mrp_price) }}</span>
+                {% if pct > 0 %}<span class="price-off">Save {{ pct }}%</span>{% endif %}
+                {% endif %}
+            </div>
+            {% else %}
+            <div class="price-whatsapp-box price-whatsapp-lg">
+                <strong>Pricing &amp; Bulk Discount via WhatsApp</strong>
+                <p>No customer login required. Tap below to get today's best price directly from {{ settings.company_name }} ({{ settings.display_phone }}).</p>
+            </div>
+            {% endif %}
+
+            <div class="detail-description">
+                <h3>Product Details</h3>
+                <p>{{ product.description or 'Contact us on WhatsApp for full specifications, bulk quantities, and pricing details.' }}</p>
+            </div>
+
+            <div class="detail-actions">
+                <a href="{{ build_product_whatsapp_url(product) }}"
+                   target="_blank" rel="noopener noreferrer"
+                   class="btn btn-whatsapp btn-lg">
+                    Ask Price on WhatsApp
+                </a>
+                <button type="button"
+                        class="btn btn-outline add-inquiry-btn"
+                        data-id="{{ product.id }}"
+                        data-name="{{ product.name }}"
+                        data-sku="{{ product.sku }}"
+                        data-unit="{{ product.unit }}">
+                    + Add to Inquiry List
+                </button>
+            </div>
+        </div>
+    </div>
+
+    {% if related %}
+    <div class="related-section">
+        <h2>More in {{ product.category }}</h2>
+        <div class="product-grid product-grid-compact">
+            {% for item in related %}
+            <article class="product-card">
+                <a href="{{ url_for('product_detail', product_id=item.id) }}" class="product-thumb">
+                    {% if item.image_filename %}
+                    <img src="{{ url_for('uploaded_file', filename=item.image_filename) }}" alt="{{ item.name }}" loading="lazy">
+                    {% else %}
+                    <div class="thumb-placeholder">No Image</div>
+                    {% endif %}
+                </a>
+                <div class="product-body">
+                    <h3 class="product-title"><a href="{{ url_for('product_detail', product_id=item.id) }}">{{ item.name }}</a></h3>
+                    <p class="product-unit">{{ item.unit }}</p>
+                    <a href="{{ url_for('product_detail', product_id=item.id) }}" class="btn btn-outline btn-sm btn-block">View Item</a>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

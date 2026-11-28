@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}{{ settings.company_name }} — Product Catalog{% endblock %}
+
+{% block content %}
+<section class="hero">
+    <div class="container hero-inner">
+        <div class="hero-copy">
+            <span class="hero-eyebrow">Direct Wholesale &amp; Retail Supply</span>
+            <h1>{{ settings.company_name }}</h1>
+            <p class="hero-subtitle">{{ settings.tagline }}</p>
+            <div class="hero-actions">
+                <a href="#catalog" class="btn btn-primary">Explore Items</a>
+                <a href="{{ build_whatsapp_url(settings.whatsapp_number, 'Hello ' + settings.company_name + ', I would like to ask about product prices and availability.') }}"
+                   target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp">
+                    Ask Price on WhatsApp ({{ settings.display_phone }})
+                </a>
+            </div>
+        </div>
+        <div class="hero-note-card">
+            <div class="note-badge">No Buyer Login Needed</div>
+            <h3>How to Order or Check Prices</h3>
+            <ol>
+                <li>Browse any item below — no sign-up required.</li>
+                <li>Click <strong>Ask Price on WhatsApp</strong> on any item (or add multiple items to your Inquiry List).</li>
+                <li>Get instant MRP, discount rates, and bulk pricing directly on WhatsApp!</li>
+            </ol>
+        </div>
+    </div>
+</section>
+
+<section class="catalog-section" id="catalog">
+    <div class="container">
+        <div class="catalog-toolbar">
+            <form method="GET" action="{{ url_for('index') }}" class="search-form">
+                {% if active_category %}
+                <input type="hidden" name="category" value="{{ active_category }}">
+                {% endif %}
+                <input type="search" name="q" value="{{ search_query }}" placeholder="Search items by name, SKU, or description..." class="search-input">
+                <button type="submit" class="btn btn-primary">Search</button>
+                {% if search_query or active_category %}
+                <a href="{{ url_for('index') }}" class="btn btn-ghost">Reset</a>
+                {% endif %}
+            </form>
+
+            <div class="category-pills">
+                <a href="{{ url_for('index', q=search_query) if search_query else url_for('index') }}"
+                   class="pill {% if not active_category %}pill-active{% endif %}">All Items</a>
+                {% for cat in categories %}
+                <a href="{{ url_for('index', category=cat, q=search_query) if search_query else url_for('index', category=cat) }}"
+                   class="pill {% if active_category == cat %}pill-active{% endif %}">{{ cat }}</a>
+                {% endfor %}
+            </div>
+        </div>
+
+        {% if products %}
+        <div class="product-grid">
+            {% for item in products %}
+            <article class="product-card">
+                <a href="{{ url_for('product_detail', product_id=item.id) }}" class="product-thumb">
+                    {% if item.image_filename %}
+                    <img src="{{ url_for('uploaded_file', filename=item.image_filename) }}" alt="{{ item.name }}" loading="lazy">
+                    {% else %}
+                    <div class="thumb-placeholder">No Image</div>
+                    {% endif %}
+                    <span class="stock-pill stock-{{ item.stock_status|lower|replace(' ', '-') }}">{{ item.stock_status }}</span>
+                </a>
+
+                <div class="product-body">
+                    <div class="product-meta">
+                        <span class="cat-tag">{{ item.category }}</span>
+                        {% if item.sku %}<span class="sku-tag">SKU: {{ item.sku }}</span>{% endif %}
+                    </div>
+
+                    <h2 class="product-title">
+                        <a href="{{ url_for('product_detail', product_id=item.id) }}">{{ item.name }}</a>
+                    </h2>
+                    <p class="product-unit">Pack / Unit: <strong>{{ item.unit }}</strong></p>
+
+                    {% if item.description %}
+                    <p class="product-desc">{{ item.description[:110] }}{% if item.description|length > 110 %}...{% endif %}</p>
+                    {% endif %}
+
+                    {% if settings.show_prices_public %}
+                    {% set pct = calc_discount_percent(item.mrp_price, item.discount_price) %}
+                    <div class="price-box">
+                        <span class="price-discount">&#8377;{{ "%.2f"|format(item.discount_price) }}</span>
+                        {% if item.mrp_price > item.discount_price %}
+                        <span class="price-mrp">&#8377;{{ "%.2f"|format(item.mrp_price) }}</span>
+                        {% if pct > 0 %}<span class="price-off">{{ pct }}% OFF</span>{% endif %}
+                        {% endif %}
+                    </div>
+                    {% else %}
+                    <div class="price-whatsapp-box">
+                        <span>Price on Request — Ask directly on WhatsApp</span>
+                    </div>
+                    {% endif %}
+
+                    <div class="product-actions">
+                        <a href="{{ build_product_whatsapp_url(item) }}"
+                           target="_blank" rel="noopener noreferrer"
+                           class="btn btn-whatsapp btn-block">
+                            Ask Price on WhatsApp
+                        </a>
+                        <div class="product-secondary-actions">
+                            <button type="button"
+                                    class="btn btn-outline btn-sm add-inquiry-btn"
+                                    data-id="{{ item.id }}"
+                                    data-name="{{ item.name }}"
+                                    data-sku="{{ item.sku }}"
+                                    data-unit="{{ item.unit }}">
+                                + Add to Inquiry List
+                            </button>
+                            <a href="{{ url_for('product_detail', product_id=item.id) }}" class="btn btn-ghost btn-sm">Details</a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <h3>No items matched your search</h3>
+            <p>Try clearing your filters or message us on WhatsApp for custom requirements.</p>
+            <a href="{{ url_for('index') }}" class="btn btn-primary">Show All Items</a>
+        </div>
+        {% endif %}
+    </div>
+</section>
+{% endblock %}

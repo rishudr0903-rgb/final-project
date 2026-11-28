@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Admin Login — {{ settings.company_name }}{% endblock %}
+
+{% block content %}
+<section class="container auth-container">
+    <div class="auth-card">
+        <div class="auth-header">
+            <span class="brand-mark brand-mark-dark">BTC</span>
+            <h1>Admin Login</h1>
+            <p>Sign in to manage products, images, MRP &amp; discount prices, and WhatsApp settings.</p>
+        </div>
+
+        <form method="POST" action="{{ url_for('admin_login', next=next_url) if next_url else url_for('admin_login') }}" class="stack-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+
+            <div class="form-group">
+                <label for="username">Username</label>
+                <input type="text" id="username" name="username" required autocomplete="username" placeholder="Enter admin username">
+            </div>
+
+            <div class="form-group">
+                <label for="password">Password</label>
+                <input type="password" id="password" name="password" required autocomplete="current-password" placeholder="Enter password">
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block">Sign In to Admin Panel</button>
+            <p class="form-hint" style="text-align: center;">Once signed in on this device, you stay logged in until you click Logout.</p>
+        </form>
+
+        <div class="auth-footer">
+            <a href="{{ url_for('index') }}">&larr; Back to Customer Catalog</a>
+        </div>
+    </div>
+</section>
+{% endblock %}

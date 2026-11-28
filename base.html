@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0f2744">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>{% block title %}{{ settings.company_name if settings else 'BALAJI TRADING COMPANY' }}{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body data-whatsapp="{{ settings.whatsapp_number if settings else '' }}" data-company="{{ settings.company_name if settings else 'BALAJI TRADING COMPANY' }}" data-site-url="{{ site_base_url }}">
+    <header class="site-header">
+        <div class="container header-inner">
+            <div class="header-top-row">
+                <a href="{{ url_for('index') }}" class="brand">
+                    <span class="brand-mark">BTC</span>
+                    <span class="brand-text">
+                        <strong>{{ settings.company_name if settings else 'BALAJI TRADING COMPANY' }}</strong>
+                        <small>Wholesale &amp; Retail Catalog</small>
+                    </span>
+                </a>
+
+                <div class="mobile-header-controls">
+                    {% if not request.path.startswith('/admin') %}
+                    <button type="button" class="btn btn-outline-light btn-sm inquiry-toggle-btn mobile-inquiry-pill" id="openInquiryBtnMobile" aria-label="Open Inquiry List">
+                        List <span class="badge-count" id="inquiryCountMobile">0</span>
+                    </button>
+                    {% endif %}
+                    <button type="button" class="mobile-menu-btn" id="mobileNavToggle" aria-expanded="false" aria-controls="headerNav" aria-label="Toggle Menu">
+                        &#9776;
+                    </button>
+                </div>
+            </div>
+
+            <nav class="header-actions" id="headerNav">
+                <a href="{{ url_for('index') }}" class="nav-link">Catalog</a>
+                {% if not request.path.startswith('/admin') %}
+                <button type="button" class="btn btn-outline-light inquiry-toggle-btn desktop-inquiry-btn" id="openInquiryBtn">
+                    Inquiry List <span class="badge-count" id="inquiryCount">0</span>
+                </button>
+                <a href="{{ build_whatsapp_url(settings.whatsapp_number, 'Hello ' + settings.company_name + ', I would like to inquire about your products and prices.') }}"
+                   target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp">
+                    WhatsApp Us
+                </a>
+                {% endif %}
+
+                {% if is_admin %}
+                <a href="{{ url_for('admin_dashboard') }}" class="nav-link nav-admin">Admin Panel</a>
+                <form action="{{ url_for('admin_logout') }}" method="POST" class="inline-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>
+                </form>
+                {% else %}
+                <a href="{{ url_for('admin_login') }}" class="nav-link nav-admin">Admin Login</a>
+                {% endif %}
+            </nav>
+        </div>
+    </header>
+
+    <main class="main-content">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+            <div class="container flash-stack">
+                {% for category, message in messages %}
+                <div class="alert alert-{{ category }}" role="alert">
+                    <span>{{ message }}</span>
+                    <button type="button" class="alert-close" onclick="this.parentElement.remove()" aria-label="Close">&times;</button>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- Multi-item WhatsApp Inquiry Drawer (Customer Convenience) -->
+    {% if not request.path.startswith('/admin') %}
+    <div class="drawer-backdrop" id="inquiryBackdrop" hidden></div>
+    <aside class="inquiry-drawer" id="inquiryDrawer" aria-hidden="true">
+        <div class="drawer-header">
+            <h3>Your WhatsApp Price Inquiry List</h3>
+            <button type="button" class="drawer-close" id="closeInquiryBtn" aria-label="Close">&times;</button>
+        </div>
+        <p class="drawer-hint">Add items you want quotes for, then send one message to our WhatsApp number ({{ settings.display_phone }}).</p>
+        <div class="drawer-items" id="inquiryItems"></div>
+        <div class="drawer-footer">
+            <button type="button" class="btn btn-whatsapp btn-block" id="sendAllWhatsAppBtn">
+                Ask Price for Selected Items on WhatsApp
+            </button>
+            <button type="button" class="btn btn-ghost btn-block" id="clearInquiryBtn">Clear List</button>
+        </div>
+    </aside>
+    {% endif %}
+
+    <footer class="site-footer">
+        <div class="container footer-grid">
+            <div>
+                <h3>{{ settings.company_name }}</h3>
+                <p>{{ settings.tagline }}</p>
+            </div>
+            <div>
+                <h4>Contact &amp; Pricing Inquiries</h4>
+                <p>WhatsApp / Phone: <strong>{{ settings.display_phone }}</strong></p>
+                {% if settings.email %}<p>Email: {{ settings.email }}</p>{% endif %}
+                {% if settings.address %}<p>Address: {{ settings.address }}</p>{% endif %}
+                {% if settings.business_hours %}<p>Hours: {{ settings.business_hours }}</p>{% endif %}
+            </div>
+            <div class="footer-links">
+                <h4>Quick Links</h4>
+                <a href="{{ url_for('index') }}">Browse All Items</a>
+                <a href="{{ build_whatsapp_url(settings.whatsapp_number, 'Hello ' + settings.company_name + ', please share your latest price list.') }}" target="_blank" rel="noopener noreferrer">Request Price List on WhatsApp</a>
+                <a href="{{ url_for('admin_login') }}">Admin Login</a>
+            </div>
+        </div>
+        <div class="footer-bottom">
+            <div class="container">
+                &copy; {{ settings.company_name }}. Direct WhatsApp quotes — no buyer registration needed.
+            </div>
+        </div>
+    </footer>
+
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,3 +1,4 @@
+import io
 import os
 import re
 import secrets
@@ -8,6 +9,7 @@ from urllib.parse import parse_qsl, quote, urlencode
 
 from flask import (
     Flask,
+    Response,
     abort,
     flash,
     g,
@@ -24,7 +26,21 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
-from db import BASE_DIR, BUNDLED_DATA_DIR, BUNDLED_UPLOAD_DIR, DATA_DIR, DB_PATH, IS_VERCEL, UPLOAD_DIR, get_db, init_db
+from db import (
+    BASE_DIR,
+    BUNDLED_DATA_DIR,
+    BUNDLED_UPLOAD_DIR,
+    DATA_DIR,
+    DB_PATH,
+    IS_VERCEL,
+    UPLOAD_DIR,
+    delete_image_from_db,
+    get_db,
+    init_db,
+    is_postgres_mode,
+    load_image_from_db,
+    save_image_to_db,
+)
 
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
 STOCK_STATUSES = ["In Stock", "Limited Stock", "Available on Order", "Out of Stock"]
@@ -96,7 +112,16 @@ def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def save_uploaded_image(file_storage, upload_dir):
+MIME_BY_EXT = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "gif": "image/gif",
+}
+
+
+def save_uploaded_image(file_storage, upload_dir, db_conn=None, use_db_storage=False):
     """Validate and store an uploaded product image safely; return filename."""
     if not file_storage or not file_storage.filename:
         return None, None
@@ -107,29 +132,38 @@ def save_uploaded_image(file_storage, upload_dir):
 
     ext = original_name.rsplit(".", 1)[1].lower()
     unique_name = f"prod_{uuid.uuid4().hex[:12]}.{ext}"
-    os.makedirs(upload_dir, exist_ok=True)
-    dest_path = os.path.join(upload_dir, unique_name)
 
-    file_storage.save(dest_path)
+    raw_bytes = file_storage.read()
     try:
-        with Image.open(dest_path) as img:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
             img.verify()
     except (UnidentifiedImageError, OSError):
-        if os.path.exists(dest_path):
-            os.remove(dest_path)
         return None, "The uploaded file is not a valid image."
+
+    if use_db_storage and db_conn is not None:
+        content_type = file_storage.mimetype or MIME_BY_EXT.get(ext, "application/octet-stream")
+        save_image_to_db(db_conn, unique_name, content_type, raw_bytes)
+        return unique_name, None
+
+    os.makedirs(upload_dir, exist_ok=True)
+    dest_path = os.path.join(upload_dir, unique_name)
+    with open(dest_path, "wb") as fh:
+        fh.write(raw_bytes)
 
     return unique_name, None
 
 
-def remove_image_if_unused(conn, filename, upload_dir):
-    """Delete an image file on disk if no product rows reference it."""
+def remove_image_if_unused(conn, filename, upload_dir, use_db_storage=False):
+    """Delete an image file on disk or DB if no product rows reference it."""
     if not filename:
         return
     count = conn.execute(
         "SELECT COUNT(*) FROM products WHERE image_filename = ?", (filename,)
     ).fetchone()[0]
     if count == 0:
+        if use_db_storage:
+            delete_image_from_db(conn, os.path.basename(filename))
+            return
         path = os.path.join(upload_dir, os.path.basename(filename))
         if os.path.isfile(path):
             try:
@@ -190,6 +224,7 @@ def create_app(test_config=None):
         app.config.update(test_config)
 
     os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
+    use_pg = is_postgres_mode(app.config["DB_PATH"])
     init_db(app.config["DB_PATH"], seed_samples=app.config["SEED_SAMPLES"])
 
     @app.before_request
@@ -198,6 +233,13 @@ def create_app(test_config=None):
         g.settings = g.db.execute("SELECT * FROM settings WHERE id = 1").fetchone()
         if "csrf_token" not in session:
             session["csrf_token"] = secrets.token_hex(24)
+
+    @app.after_request
+    def prevent_stale_html_cache(response):
+        if response.content_type and "text/html" in response.content_type:
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+        return response
 
     @app.teardown_request
     def close_db_connection(_exc=None):
@@ -287,6 +329,13 @@ def create_app(test_config=None):
     @app.route("/uploads/<path:filename>")
     def uploaded_file(filename):
         safe_name = os.path.basename(filename)
+        if use_pg:
+            stored = load_image_from_db(g.db, safe_name)
+            if stored:
+                content_type, data = stored
+                resp = Response(data, mimetype=content_type)
+                resp.headers["Cache-Control"] = "public, max-age=86400"
+                return resp
         for directory in (app.config["UPLOAD_DIR"], BUNDLED_UPLOAD_DIR, BASE_DIR):
             candidate = os.path.join(directory, safe_name)
             if os.path.isfile(candidate):
@@ -482,7 +531,12 @@ def create_app(test_config=None):
             image_filename = ""
             file = request.files.get("image")
             if file and file.filename:
-                saved_name, img_err = save_uploaded_image(file, app.config["UPLOAD_DIR"])
+                saved_name, img_err = save_uploaded_image(
+                    file,
+                    app.config["UPLOAD_DIR"],
+                    db_conn=g.db,
+                    use_db_storage=use_pg,
+                )
                 if img_err:
                     errors.append(img_err)
                 else:
@@ -552,7 +606,12 @@ def create_app(test_config=None):
 
             file = request.files.get("image")
             if file and file.filename:
-                saved_name, img_err = save_uploaded_image(file, app.config["UPLOAD_DIR"])
+                saved_name, img_err = save_uploaded_image(
+                    file,
+                    app.config["UPLOAD_DIR"],
+                    db_conn=g.db,
+                    use_db_storage=use_pg,
+                )
                 if img_err:
                     errors.append(img_err)
                 else:
@@ -599,7 +658,7 @@ def create_app(test_config=None):
             g.db.commit()
 
             if old_image and old_image != new_image:
-                remove_image_if_unused(g.db, old_image, app.config["UPLOAD_DIR"])
+                remove_image_if_unused(g.db, old_image, app.config["UPLOAD_DIR"], use_db_storage=use_pg)
 
             flash(f"Product '{data['name']}' updated successfully.", "success")
             return redirect(url_for("admin_dashboard"))
@@ -624,7 +683,7 @@ def create_app(test_config=None):
         image_filename = product["image_filename"]
         g.db.execute("DELETE FROM products WHERE id = ?", (product_id,))
         g.db.commit()
-        remove_image_if_unused(g.db, image_filename, app.config["UPLOAD_DIR"])
+        remove_image_if_unused(g.db, image_filename, app.config["UPLOAD_DIR"], use_db_storage=use_pg)
 
         flash(f"Product '{product['name']}' deleted.", "info")
         return redirect(url_for("admin_dashboard"))

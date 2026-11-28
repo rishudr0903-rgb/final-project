@@ -21,6 +21,65 @@ else:
     UPLOAD_DIR = BUNDLED_UPLOAD_DIR
 
 
+def get_database_url():
+    """Return configured Postgres URL if present (e.g. Vercel Postgres / Neon)."""
+    url = (os.environ.get("POSTGRES_URL") or os.environ.get("DATABASE_URL") or "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    return url
+
+
+def is_postgres_mode(db_path=None):
+    """Use Postgres only when no explicit SQLite db_path is passed and a DB URL is configured."""
+    if db_path and db_path != DB_PATH:
+        return False
+    return bool(get_database_url())
+
+
+class _PgRow(dict):
+    """Row supporting both column-name lookup (row['col']) and positional index (row[0])."""
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+class _PgCursorWrapper:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def fetchone(self):
+        row = self._cursor.fetchone()
+        return _PgRow(row) if row is not None else None
+
+    def fetchall(self):
+        return [_PgRow(r) for r in self._cursor.fetchall()]
+
+
+class _PgConnection:
+    """Thin sqlite3-compatible wrapper around psycopg2."""
+
+    def __init__(self, dsn):
+        import psycopg2
+        import psycopg2.extras
+
+        self._conn = psycopg2.connect(dsn)
+        self._cursor_factory = psycopg2.extras.RealDictCursor
+
+    def execute(self, sql, params=()):
+        pg_sql = sql.replace("?", "%s").replace(" LIKE ", " ILIKE ")
+        cur = self._conn.cursor(cursor_factory=self._cursor_factory)
+        cur.execute(pg_sql, tuple(params) if params else ())
+        return _PgCursorWrapper(cur)
+
+    def commit(self):
+        self._conn.commit()
+
+    def close(self):
+        self._conn.close()
+
+
 def _ensure_vercel_db(path):
     """On Vercel's read-only FS, copy the bundled SQLite DB into writable /tmp on cold start."""
     if IS_VERCEL and path == DB_PATH and not os.path.exists(path):
@@ -31,7 +90,10 @@ def _ensure_vercel_db(path):
 
 
 def get_db(db_path=None):
-    """Open a SQLite connection with row access by column name."""
+    """Open a Postgres (if configured) or SQLite connection with row access by column name."""
+    if is_postgres_mode(db_path):
+        return _PgConnection(get_database_url())
+
     path = db_path or DB_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
     _ensure_vercel_db(path)
@@ -43,20 +105,16 @@ def get_db(db_path=None):
 
 def _create_sample_image(filename, bg_color, accent_color, label):
     """Generate a clean placeholder product image when seeding initial data."""
-    bundled_path = os.path.join(BUNDLED_UPLOAD_DIR, filename)
-    if os.path.exists(bundled_path):
-        return filename
+    for existing_dir in (BUNDLED_UPLOAD_DIR, BASE_DIR, UPLOAD_DIR):
+        if os.path.exists(os.path.join(existing_dir, filename)):
+            return filename
 
     filepath = os.path.join(UPLOAD_DIR, filename)
-    if os.path.exists(filepath):
-        return filename
-
     try:
         os.makedirs(UPLOAD_DIR, exist_ok=True)
         img = Image.new("RGB", (640, 480), bg_color)
         draw = ImageDraw.Draw(img)
 
-        # Decorative geometric frame
         draw.rectangle([28, 28, 612, 452], outline=accent_color, width=4)
         draw.rounded_rectangle([180, 110, 460, 330], radius=24, fill=accent_color)
         draw.rounded_rectangle([205, 135, 435, 305], radius=16, fill=bg_color)
@@ -70,62 +128,147 @@ def _create_sample_image(filename, bg_color, accent_color, label):
     return filename
 
 
+def save_image_to_db(conn, filename, content_type, raw_bytes):
+    """Persist an uploaded product image in Postgres so all serverless instances can serve it."""
+    import psycopg2
+
+    now = datetime.utcnow().isoformat()
+    conn.execute(
+        """
+        INSERT INTO uploaded_images (filename, content_type, data, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (filename) DO UPDATE
+        SET content_type = EXCLUDED.content_type, data = EXCLUDED.data
+        """,
+        (filename, content_type, psycopg2.Binary(raw_bytes), now),
+    )
+
+
+def load_image_from_db(conn, filename):
+    """Load (content_type, bytes) from Postgres uploaded_images table, or None."""
+    row = conn.execute(
+        "SELECT content_type, data FROM uploaded_images WHERE filename = ?",
+        (filename,),
+    ).fetchone()
+    if not row:
+        return None
+    return row["content_type"], bytes(row["data"])
+
+
+def delete_image_from_db(conn, filename):
+    """Delete an unused uploaded image from Postgres."""
+    conn.execute("DELETE FROM uploaded_images WHERE filename = ?", (filename,))
+
+
 def init_db(db_path=None, seed_samples=True):
     """Create tables and ensure default admin, settings, and sample catalog exist."""
+    pg_mode = is_postgres_mode(db_path)
     conn = get_db(db_path)
     try:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS admins (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT NOT NULL UNIQUE,
-                password_hash TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
+        if pg_mode:
+            statements = [
+                """
+                CREATE TABLE IF NOT EXISTS admins (
+                    id SERIAL PRIMARY KEY,
+                    username TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    company_name TEXT NOT NULL,
+                    tagline TEXT NOT NULL,
+                    whatsapp_number TEXT NOT NULL,
+                    display_phone TEXT NOT NULL,
+                    email TEXT NOT NULL,
+                    address TEXT NOT NULL,
+                    business_hours TEXT NOT NULL,
+                    show_prices_public INTEGER NOT NULL DEFAULT 0,
+                    site_url TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS products (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    sku TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT 'General',
+                    unit TEXT NOT NULL DEFAULT 'Per Unit',
+                    mrp_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    discount_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    stock_status TEXT NOT NULL DEFAULT 'In Stock',
+                    description TEXT NOT NULL DEFAULT '',
+                    image_filename TEXT NOT NULL DEFAULT '',
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS uploaded_images (
+                    filename TEXT PRIMARY KEY,
+                    content_type TEXT NOT NULL,
+                    data BYTEA NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """,
+            ]
+            for stmt in statements:
+                conn.execute(stmt)
+        else:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS admins (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS settings (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                company_name TEXT NOT NULL,
-                tagline TEXT NOT NULL,
-                whatsapp_number TEXT NOT NULL,
-                display_phone TEXT NOT NULL,
-                email TEXT NOT NULL,
-                address TEXT NOT NULL,
-                business_hours TEXT NOT NULL,
-                show_prices_public INTEGER NOT NULL DEFAULT 0,
-                site_url TEXT NOT NULL DEFAULT '',
-                updated_at TEXT NOT NULL
-            );
+                CREATE TABLE IF NOT EXISTS settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    company_name TEXT NOT NULL,
+                    tagline TEXT NOT NULL,
+                    whatsapp_number TEXT NOT NULL,
+                    display_phone TEXT NOT NULL,
+                    email TEXT NOT NULL,
+                    address TEXT NOT NULL,
+                    business_hours TEXT NOT NULL,
+                    show_prices_public INTEGER NOT NULL DEFAULT 0,
+                    site_url TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS products (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                sku TEXT NOT NULL DEFAULT '',
-                category TEXT NOT NULL DEFAULT 'General',
-                unit TEXT NOT NULL DEFAULT 'Per Unit',
-                mrp_price REAL NOT NULL DEFAULT 0,
-                discount_price REAL NOT NULL DEFAULT 0,
-                stock_status TEXT NOT NULL DEFAULT 'In Stock',
-                description TEXT NOT NULL DEFAULT '',
-                image_filename TEXT NOT NULL DEFAULT '',
-                is_active INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            """
-        )
+                CREATE TABLE IF NOT EXISTS products (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    sku TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT 'General',
+                    unit TEXT NOT NULL DEFAULT 'Per Unit',
+                    mrp_price REAL NOT NULL DEFAULT 0,
+                    discount_price REAL NOT NULL DEFAULT 0,
+                    stock_status TEXT NOT NULL DEFAULT 'In Stock',
+                    description TEXT NOT NULL DEFAULT '',
+                    image_filename TEXT NOT NULL DEFAULT '',
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
 
-        # Lightweight migration: ensure site_url column exists on older DBs
-        cols = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(settings)").fetchall()
-        }
-        if "site_url" not in cols:
-            conn.execute("ALTER TABLE settings ADD COLUMN site_url TEXT NOT NULL DEFAULT ''")
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(settings)").fetchall()
+            }
+            if "site_url" not in cols:
+                conn.execute("ALTER TABLE settings ADD COLUMN site_url TEXT NOT NULL DEFAULT ''")
 
         now = datetime.utcnow().isoformat()
 
-        # Default admin account if none exists
         admin_count = conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0]
         if admin_count == 0:
             default_user = os.environ.get("ADMIN_USERNAME", "admin")
@@ -135,7 +278,6 @@ def init_db(db_path=None, seed_samples=True):
                 (default_user, generate_password_hash(default_pass), now),
             )
 
-        # Default site settings if none exist
         settings_row = conn.execute("SELECT id FROM settings WHERE id = 1").fetchone()
         if not settings_row:
             default_wa = os.environ.get("WHATSAPP_NUMBER", "919663890090")
@@ -158,7 +300,6 @@ def init_db(db_path=None, seed_samples=True):
                 ),
             )
 
-        # Seed sample products on fresh database so the catalog is immediately demonstrative
         if seed_samples:
             product_count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
             if product_count == 0:

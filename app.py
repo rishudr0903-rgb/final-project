@@ -19,6 +19,7 @@ from flask import (
     url_for,
 )
 from PIL import Image, UnidentifiedImageError
+from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
@@ -251,6 +252,13 @@ def create_app(test_config=None):
     def file_too_large(_err):
         flash("Image file is too large. Maximum allowed size is 5 MB.", "danger")
         return redirect(request.referrer or url_for("admin_dashboard"))
+
+    @app.errorhandler(Exception)
+    def handle_unexpected_error(err):
+        if isinstance(err, HTTPException):
+            return err
+        app.logger.exception("Unhandled error on %s", request.path)
+        return f"Internal Server Error ({type(err).__name__}): {err}", 500
 
     # -------------------- PUBLIC CATALOG ROUTES (NO LOGIN REQUIRED) --------------------
 

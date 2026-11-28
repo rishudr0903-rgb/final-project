@@ -171,6 +171,7 @@ def create_app(test_config=None):
     app = Flask(
         __name__,
         template_folder=BASE_DIR if use_flat_templates else templates_dir,
+        static_folder=None,
     )
     app.wsgi_app = VercelPathMiddleware(ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1))
     db_path = (test_config or {}).get("DB_PATH", DB_PATH)
@@ -273,7 +274,7 @@ def create_app(test_config=None):
             template_name = os.path.basename(template_name)
         return render_template(template_name, **context)
 
-    @app.route("/static/<path:filename>")
+    @app.route("/static/<path:filename>", endpoint="static")
     def static_fallback(filename):
         static_dir = os.path.join(BASE_DIR, "static")
         if os.path.isfile(os.path.join(static_dir, filename)):

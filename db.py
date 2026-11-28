@@ -293,9 +293,9 @@ def init_db(db_path=None, seed_samples=True):
                     "Quality Wholesale & Retail Supplies — Ask Best Price Directly on WhatsApp",
                     default_wa,
                     "+91 96638 90090",
-                    "sales@balajitrading.example",
-                    "Main Market Road, India",
-                    "Mon - Sat: 9:30 AM - 8:00 PM",
+                    "balajitradingcompany1402@gmail.com",
+                    "Old MC Road, 3rd Cross, Shakarpura (Mata), Mandya - 571401",
+                    "Mon - Sat: 9:00 AM to 6:00 PM (Sunday Holiday)",
                     now,
                 ),
             )

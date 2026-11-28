@@ -1,7 +1,10 @@
 import io
+import json
 import os
 import re
 import secrets
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timedelta
 from functools import wraps
@@ -262,10 +265,91 @@ def create_app(test_config=None):
         admin_link = f"{get_site_base_url()}{url_for('admin_product_edit', product_id=product['id'])}"
         msg = (
             f"Hello {company}, please share the price and details for:\n"
-            f"*{product['name']}*{sku_part} [{product['unit']}]\n"
+            f"*{product['name']}*{sku_part} [{product['unit']}] [Ref:#{product['id']}]\n"
             f"Admin Product Link: {admin_link}"
         )
         return build_whatsapp_url(wa_num, msg)
+
+    def format_product_quote(product, settings):
+        """Build a complete price & product details reply for WhatsApp."""
+        company = settings["company_name"] if settings else "BALAJI TRADING COMPANY"
+        pct = calc_discount_percent(product["mrp_price"], product["discount_price"])
+        savings = f" ({pct}% OFF)" if pct > 0 else ""
+        sku_line = f"SKU: {product['sku']}\n" if product["sku"] else ""
+        desc_line = f"\nDetails: {product['description']}" if product["description"] else ""
+        hours_line = f"\nHours: {settings['business_hours']}" if settings and settings["business_hours"] else ""
+        return (
+            f"*{product['name']}*\n"
+            f"{sku_line}"
+            f"Unit / Pack: {product['unit']}\n"
+            f"MRP: ₹{product['mrp_price']:.2f}\n"
+            f"Offer / Discount Price: *₹{product['discount_price']:.2f}*{savings}\n"
+            f"Availability: {product['stock_status']}"
+            f"{desc_line}\n\n"
+            f"— {company}{hours_line}"
+        )
+
+    def _find_product_from_message(text):
+        """Match a product from an incoming WhatsApp message by Ref ID, admin link, SKU, or name."""
+        if not text:
+            return None
+        id_match = re.search(r"(?:\[Ref:#(\d+)\]|/admin/products/(\d+)/edit|/product/(\d+))", text)
+        if id_match:
+            prod_id = int(next(g_val for g_val in id_match.groups() if g_val))
+            row = g.db.execute("SELECT * FROM products WHERE id = ?", (prod_id,)).fetchone()
+            if row:
+                return row
+
+        sku_match = re.search(r"SKU:\s*([A-Za-z0-9._-]+)", text)
+        if sku_match:
+            row = g.db.execute(
+                "SELECT * FROM products WHERE UPPER(sku) = UPPER(?) LIMIT 1",
+                (sku_match.group(1),),
+            ).fetchone()
+            if row:
+                return row
+
+        bold_match = re.search(r"\*([^*]+)\*", text)
+        if bold_match:
+            row = g.db.execute(
+                "SELECT * FROM products WHERE name LIKE ? ORDER BY id DESC LIMIT 1",
+                (f"%{bold_match.group(1).strip()}%",),
+            ).fetchone()
+            if row:
+                return row
+        return None
+
+    def _send_whatsapp_cloud_reply(to_number, reply_text):
+        """Send an automated reply via Meta WhatsApp Cloud API when configured."""
+        token = os.environ.get("WHATSAPP_CLOUD_TOKEN", "").strip()
+        phone_id = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+        if not token or not phone_id:
+            return False
+
+        endpoint = f"https://graph.facebook.com/v20.0/{phone_id}/messages"
+        payload = json.dumps(
+            {
+                "messaging_product": "whatsapp",
+                "to": to_number,
+                "type": "text",
+                "text": {"body": reply_text},
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            endpoint,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                return 200 <= resp.status < 300
+        except urllib.error.URLError:
+            app.logger.exception("Failed to send WhatsApp Cloud API reply")
+            return False
 
     @app.context_processor
     def inject_globals():
@@ -277,6 +361,7 @@ def create_app(test_config=None):
             "site_base_url": get_site_base_url() if g.get("settings") is not None else "",
             "build_whatsapp_url": build_whatsapp_url,
             "build_product_whatsapp_url": build_product_whatsapp_url,
+            "format_product_quote": format_product_quote,
             "calc_discount_percent": calc_discount_percent,
             "stock_statuses": STOCK_STATUSES,
         }
@@ -307,6 +392,36 @@ def create_app(test_config=None):
             return err
         app.logger.exception("Unhandled error on %s", request.path)
         return f"Internal Server Error ({type(err).__name__}): {err}", 500
+
+    # -------------------- WHATSAPP CLOUD API AUTO-REPLY WEBHOOK --------------------
+
+    @app.route("/api/whatsapp-webhook", methods=["GET", "POST"])
+    def whatsapp_webhook():
+        if request.method == "GET":
+            verify_token = os.environ.get("WHATSAPP_VERIFY_TOKEN", "balaji_verify_token")
+            mode = request.args.get("hub.mode")
+            token = request.args.get("hub.verify_token")
+            challenge = request.args.get("hub.challenge", "")
+            if mode == "subscribe" and token == verify_token:
+                return Response(challenge, status=200, mimetype="text/plain")
+            return Response("Forbidden", status=403, mimetype="text/plain")
+
+        data = request.get_json(silent=True) or {}
+        replies_sent = []
+        for entry in data.get("entry", []):
+            for change in entry.get("changes", []):
+                value = change.get("value", {})
+                for msg in value.get("messages", []):
+                    sender = msg.get("from")
+                    body = (msg.get("text") or {}).get("body", "")
+                    if not sender or not body:
+                        continue
+                    product = _find_product_from_message(body)
+                    if product:
+                        reply_text = format_product_quote(product, g.settings)
+                        _send_whatsapp_cloud_reply(sender, reply_text)
+                        replies_sent.append({"to": sender, "product_id": product["id"]})
+        return {"status": "ok", "replies": replies_sent}, 200
 
     # -------------------- PUBLIC CATALOG ROUTES (NO LOGIN REQUIRED) --------------------
 

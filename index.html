@@ -21,7 +21,7 @@
             <h3>How to Order or Check Prices</h3>
             <ol>
                 <li>Browse any item below — no sign-up required.</li>
-                <li>Click <strong>Ask Price on WhatsApp</strong> on any item (or add multiple items to your Inquiry List).</li>
+                <li>Click <strong>Ask Price on WhatsApp</strong> on any item.</li>
                 <li>Get instant MRP, discount rates, and bulk pricing directly on WhatsApp!</li>
             </ol>
         </div>
@@ -101,17 +101,7 @@
                            class="btn btn-whatsapp btn-block">
                             Ask Price on WhatsApp
                         </a>
-                        <div class="product-secondary-actions">
-                            <button type="button"
-                                    class="btn btn-outline btn-sm add-inquiry-btn"
-                                    data-id="{{ item.id }}"
-                                    data-name="{{ item.name }}"
-                                    data-sku="{{ item.sku }}"
-                                    data-unit="{{ item.unit }}">
-                                + Add to Inquiry List
-                            </button>
-                            <a href="{{ url_for('product_detail', product_id=item.id) }}" class="btn btn-ghost btn-sm">Details</a>
-                        </div>
+                        <a href="{{ url_for('product_detail', product_id=item.id) }}" class="btn btn-outline btn-sm btn-block">View Details</a>
                     </div>
                 </div>
             </article>

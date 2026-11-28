@@ -22,11 +22,6 @@
                 </a>
 
                 <div class="mobile-header-controls">
-                    {% if not request.path.startswith('/admin') %}
-                    <button type="button" class="btn btn-outline-light btn-sm inquiry-toggle-btn mobile-inquiry-pill" id="openInquiryBtnMobile" aria-label="Open Inquiry List">
-                        List <span class="badge-count" id="inquiryCountMobile">0</span>
-                    </button>
-                    {% endif %}
                     <button type="button" class="mobile-menu-btn" id="mobileNavToggle" aria-expanded="false" aria-controls="headerNav" aria-label="Toggle Menu">
                         &#9776;
                     </button>
@@ -36,9 +31,6 @@
             <nav class="header-actions" id="headerNav">
                 <a href="{{ url_for('index') }}" class="nav-link">Catalog</a>
                 {% if not request.path.startswith('/admin') %}
-                <button type="button" class="btn btn-outline-light inquiry-toggle-btn desktop-inquiry-btn" id="openInquiryBtn">
-                    Inquiry List <span class="badge-count" id="inquiryCount">0</span>
-                </button>
                 <a href="{{ build_whatsapp_url(settings.whatsapp_number, 'Hello ' + settings.company_name + ', I would like to inquire about your products and prices.') }}"
                    target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp">
                     WhatsApp Us
@@ -74,25 +66,6 @@
 
         {% block content %}{% endblock %}
     </main>
-
-    <!-- Multi-item WhatsApp Inquiry Drawer (Customer Convenience) -->
-    {% if not request.path.startswith('/admin') %}
-    <div class="drawer-backdrop" id="inquiryBackdrop" hidden></div>
-    <aside class="inquiry-drawer" id="inquiryDrawer" aria-hidden="true">
-        <div class="drawer-header">
-            <h3>Your WhatsApp Price Inquiry List</h3>
-            <button type="button" class="drawer-close" id="closeInquiryBtn" aria-label="Close">&times;</button>
-        </div>
-        <p class="drawer-hint">Add items you want quotes for, then send one message to our WhatsApp number ({{ settings.display_phone }}).</p>
-        <div class="drawer-items" id="inquiryItems"></div>
-        <div class="drawer-footer">
-            <button type="button" class="btn btn-whatsapp btn-block" id="sendAllWhatsAppBtn">
-                Ask Price for Selected Items on WhatsApp
-            </button>
-            <button type="button" class="btn btn-ghost btn-block" id="clearInquiryBtn">Clear List</button>
-        </div>
-    </aside>
-    {% endif %}
 
     <footer class="site-footer">
         <div class="container footer-grid">

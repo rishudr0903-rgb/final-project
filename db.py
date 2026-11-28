@@ -138,7 +138,7 @@ def init_db(db_path=None, seed_samples=True):
         # Default site settings if none exist
         settings_row = conn.execute("SELECT id FROM settings WHERE id = 1").fetchone()
         if not settings_row:
-            default_wa = os.environ.get("WHATSAPP_NUMBER", "919739397776")
+            default_wa = os.environ.get("WHATSAPP_NUMBER", "919663890090")
             conn.execute(
                 """
                 INSERT INTO settings (
@@ -150,7 +150,7 @@ def init_db(db_path=None, seed_samples=True):
                     "BALAJI TRADING COMPANY",
                     "Quality Wholesale & Retail Supplies — Ask Best Price Directly on WhatsApp",
                     default_wa,
-                    "+91 97393 97776",
+                    "+91 96638 90090",
                     "sales@balajitrading.example",
                     "Main Market Road, India",
                     "Mon - Sat: 9:30 AM - 8:00 PM",
